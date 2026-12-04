@@ -19,7 +19,13 @@ SUMUP_AMOUNT = float(os.environ.get("SUMUP_AMOUNT", "4.99"))
 PAY_LINK = os.environ.get("PAY_LINK", "") or os.environ.get("SUMUP_PAYMENT_LINK", "") or "https://pay.sumup.com/p/s/XHKBFCSDLX"
 ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "")
 WHATSAPP_PRIVACY_URL = "https://www.whatsapp.com/legal/privacy-policy"
-CONSENT_TEXT = ("Hola! Soy VozPronta 10, un bot de transcripcion. Funciono con la API oficial de WhatsApp (Meta). Politica: " + PRIVACY_URL + " / " + WHATSAPP_PRIVACY_URL + " Aceptas el uso del bot?")
+CONSENT_TEXT = (
+    "👋 ¡Hola! Soy VozPronta 10, un bot de transcripción.\n\n"
+    " Funciono con la API oficial de WhatsApp (Meta) y convierto tus audios en texto en segundos.\n\n🔒 Tu privacidad está 100% protegida:\n• Solo actúo si me escribes: nunca te enviaré mensajes ni publicidad por mi cuenta.\n• Sin rastro: borro tu audio al instante tras transcribirlo.\n• Cero datos sensibles: jamás te pediré contraseñas ni datos bancarios.\n(Guardo solo tu contador de uso. Escribe BORRAR en cualquier momento para eliminar tus datos).\n\n🎙 ¡Pruébalo ahora! Reenvíame cualquier nota de voz y mira cómo funciona (tienes 7 días gratis)."
+    "Nuestra prioridad es proteger tus datos. Puedes consultar cómo los tratamos en nuestra Política de Privacidad 👉 " + PRIVACY_URL + "\n"
+    "y en la Política de privacidad de WhatsApp 👉 " + WHATSAPP_PRIVACY_URL + "\n\n"
+    "¿Aceptas el uso del bot?"
+)
 TURSO_URL = os.environ.get("TURSO_DATABASE_URL", "")
 TURSO_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "")
 def db():
@@ -118,7 +124,11 @@ def check_limit(user):
     return (True, 0, daily_count)
 TASKS_MODEL_PRIMARY = "openai/gpt-oss-120b"
 TASKS_MODEL_FALLBACK = "openai/gpt-oss-20b"
-TASKS_PROMPT = "Eres un asistente que extrae solo tareas concretas. Responde SIEMPRE en el mismo idioma del texto. Devuelve lista con vinetas, una tarea por linea empezando con '- '. NUNCA inventes tareas, nombres, fechas, cifras. Si no hay tareas, devuelve EXACTAMENTE: '- Sin tareas concretas.'"
+TASKS_PROMPT = (
+    "Eres un asistente que extrae solo tareas concretas con fecha si la hay. Responde SIEMPRE en el mismo idioma del texto del usuario. No traduzcas. Si el texto es en ruso, responde en ruso. Si es en ucraniano, responde en ucraniano. Si es en español, responde en español. Si no hay tareas, responde en el mismo idioma del texto: 'Sin tareas concretas.' en español, 'Нет конкретных задач.' en ruso, 'Немає конкретних завдань.' en ucraniano."
+    "Devuelve una lista con vinetas, una tarea por linea, empezando cada linea con '- '. "
+    "Reglas estrictas: 1) Sin introducciones, sin saludos, sin repetir todo el texto. 2) NUNCA inventes tareas, nombres, fechas, cifras o monedas que no esten en el texto. 3) Conserva nombres, fechas, horas, cifras y monedas TAL CUAL, sin traducir ni redondear. 4) Cada tarea = verbo en infinitivo + que + cuando/quien, si esta en el texto. 5) Si es solo una opinion, recuerdo o comentario sin accion, NO es tarea. 6) Maximo 10 tareas, las mas importantes primero. 7) Si no hay ninguna tarea clara, devuelve EXACTAMENTE una linea: '- Sin tareas concretas.'"
+)
 def _call_tasks_model(model, text):
     r = requests.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"}, json={"model": model, "temperature": 0.0, "max_tokens": 600, "messages": [{"role": "system", "content": TASKS_PROMPT}, {"role": "user", "content": text[:6000]}]}, timeout=30)
     print(f"tasks {model}: {r.status_code} {r.text[:500]}", flush=True)
@@ -141,7 +151,12 @@ def extract_tasks(text):
         elif len(lines) == 0 and line.lower().startswith("sin tareas"): lines.append("- Sin tareas concretas.")
     if not lines: return "- Sin tareas concretas."
     return "\n".join(lines[:10])
-DATOS_PROMPT = "Eres un extractor de datos. Extrae SOLO lo que esta literalmente en el texto. Responde SIEMPRE en el mismo idioma del texto. Busca solo: fecha, hora, importe, telefono, IBAN, direccion, codigo. NUNCA inventes. Si no hay datos, responde EXACTAMENTE: 'SIN_DATOS'. Maximo 8 datos, cada dato en linea '- VALOR - tipo'."
+DATOS_PROMPT = (
+    "Eres un extractor de datos. Extrae SOLO lo que esta literalmente en el texto. "
+    "Responde SIEMPRE en el mismo idioma del texto. No traduzcas. "
+    "Busca solo: fecha, hora, importe / dinero, telefono, IBAN / cuenta, direccion, codigo, nombre de persona si va con dato. "
+    "Reglas estrictas: 1) NUNCA inventes, no completes, no redondees, no corrijas. 2) Copia TAL CUAL como esta en el texto. 3) Si un dato esta incompleto o dudoso, pon [?] al final. 4) Cada dato en una linea: '- `VALOR` - tipo'. 5) Si NO hay ningun dato, responde EXACTAMENTE: 'SIN_DATOS'. 6) Maximo 8 datos."
+)
 def extract_datos(text):
     if not GROQ_KEY or not text.strip(): return ""
     out = ""
@@ -170,7 +185,11 @@ def send_typing(message_id):
         print(f"TYPING: {r.status_code} {r.text[:200]}", flush=True)
     except Exception as e: print(f"typing error: {e}", flush=True)
 def send_paywall(to, user_lang="es"):
-    texts = {"es": {"title": "Prueba gratuita terminada", "body": "Tu prueba de 7 dias ha terminado. Sigue con transcripciones ilimitadas por solo 4,99 EUR/mes.", "button": "Suscribirse - 4,99 EUR"}, "ru": {"title": "Probnyy period zakonchilsya", "body": "Tvoi 7 besplatnyh dney zakonchilis. Prodolzhay s bezlimitnymi rasshifrovkami za 4,99 EUR/mes.", "button": "Oformit - 4,99 EUR"}, "uk": {"title": "Probnyy period zakinchyvsya", "body": "Tvoi 7 bezkoshtovnyh dniv zakinchylysya. Prodovzhuy z bezlimitnymy rozshyfrovkamy za 4,99 EUR/mis.", "button": "Oformyty - 4,99 EUR"}}
+    texts = {
+        "es": {"title": "Prueba gratuita terminada", "body": "Tu prueba de 7 días ha terminado.\n\nSigue con transcripciones ilimitadas, traducción y respuestas listas por solo 4,99 €/mes. Cancela cuando quieras.", "button": "Suscribirse - 4,99 €"},
+        "ru": {"title": "Пробный период закончился", "body": "Твои 7 бесплатных дней закончились.\n\nПродолжай с безлимитными расшифровками, переводом и готовыми ответами всего за 4,99 €/мес. Отмена в любой момент.", "button": "Оформить - 4,99 €"},
+        "uk": {"title": "Пробний період закінчився", "body": "Твої 7 безкоштовних днів закінчилися.\n\nПродовжуй з безлімітними розшифровками, перекладом і готовими відповідями всього за 4,99 €/міс. Скасування в будь-який момент.", "button": "Оформити - 4,99 €"},
+    }
     t = texts.get(user_lang, texts["es"])
     payload = {"messaging_product": "whatsapp", "to": to, "type": "interactive", "interactive": {"type": "cta_url", "body": {"text": f"*{t['title']}*\n\n{t['body']}"}, "action": {"name": "cta_url", "parameters": {"display_text": t["button"], "url": PAY_LINK}}}}
     try:
@@ -179,7 +198,7 @@ def send_paywall(to, user_lang="es"):
     except Exception as e: print(f"send_paywall error: {e}", flush=True)
 @app.route('/')
 def home(): return "VozPronta 10 - Bot is Live!"
-PRIVACY_HTML = f"<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'><title>Politica de Privacidad - VozPronta 10</title></head><body><h1>Politica de Privacidad - VozPronta 10</h1><p>Contacto: {CONTACT_EMAIL}</p><p>Escribe BORRAR para borrar todo.</p></body></html>"
+PRIVACY_HTML = f"""<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Política de Privacidad - VozPronta 10</title><style>body{{font-family:system-ui,sans-serif;max-width:760px;margin:32px auto;padding:0 16px;line-height:1.6}}</style></head><body><h1>🔒 Política de Privacidad - VozPronta 10</h1><p><b>Última actualización:</b> 12 de noviembre de 2026</p><p>Contacto: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a></p><h2>Qué datos recogemos</h2><ul><li>Tu número de WhatsApp - solo para responderte.</li><li>Texto de tu última transcripción y tus tareas.</li><li>Tu contador y fecha de la última transcripción.</li><li>Tu consentimiento.</li></ul><h2>Qué NO guardamos</h2><ul><li>NO guardamos tus audios.</li><li>NO pedimos contraseñas ni datos bancarios.</li></ul><p>Escribe <code>BORRAR</code> para borrar todo, <code>PRIVACIDAD</code> para ver esta política.</p></body></html>"""
 @app.route('/privacidad')
 @app.route('/politica-privacidad')
 def privacidad(): return PRIVACY_HTML, 200, {"Content-Type": "text/html; charset=utf-8"}
@@ -194,7 +213,7 @@ def admin():
     except Exception as e: return f"Error admin: {e}", 500
     rows_html = ""
     for u, cnt, last_at, last_tasks in users: rows_html += f"<tr><td>{html.escape(_mask_phone(u))}</td><td>{cnt}</td><td>{html.escape(str(last_at or '-'))}</td><td>{html.escape((last_tasks or '-')[:300])}</td></tr>"
-    if not rows_html: rows_html = "<tr><td colspan='4'>Aun no hay transcripciones.</td></tr>"
+    if not rows_html: rows_html = "<tr><td colspan='4'>Aún no hay transcripciones.</td></tr>"
     return f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Admin - VozPronta 10</title></head><body><h1>Admin</h1><p>Consent: {total_consent} | Users: {total_users} | Trans: {total_trans} | Hoy: {today_users}</p><table border='1'><tr><th>Usuario</th><th>Trans</th><th>Ultima</th><th>Tareas</th></tr>{rows_html}</table></body></html>", 200, {"Content-Type": "text/html; charset=utf-8"}
 @app.route('/webhook', methods=['GET'])
 def verify():
@@ -215,70 +234,79 @@ def webhook():
         def send_payload(payload):
             url = f"https://graph.facebook.com/v19.0/{PHONE_ID}/messages"; h = {"Authorization": f"Bearer {TOKEN}"}; r = requests.post(url, headers=h, json=payload); print(f"SEND to {frm}: {r.status_code} {r.text[:500]}", flush=True); return r
         def send(t): return send_payload({"messaging_product": "whatsapp", "to": frm, "text": {"body": t}})
-        def send_consent(): return send_payload({"messaging_product": "whatsapp", "to": frm, "type": "interactive", "interactive": {"type": "button", "body": {"text": CONSENT_TEXT}, "action": {"buttons": [{"type": "reply", "reply": {"id": "consent_accept", "title": "Si, acepto"}}, {"type": "reply", "reply": {"id": "consent_decline", "title": "No acepto"}}]}}})
+        def send_consent(): return send_payload({"messaging_product": "whatsapp", "to": frm, "type": "interactive", "interactive": {"type": "button", "body": {"text": CONSENT_TEXT}, "action": {"buttons": [{"type": "reply", "reply": {"id": "consent_accept", "title": "✅ Sí, acepto"}}, {"type": "reply", "reply": {"id": "consent_decline", "title": "❌ No acepto"}}]}}})
         if typ == "interactive":
             btn_id = m.get('interactive', {}).get('button_reply', {}).get('id', '')
-            if btn_id == "consent_accept": save_consent(frm); send("Gracias! Consentimiento aceptado. Ahora envia un audio de hasta 10 min y te lo transcribo.")
-            elif btn_id == "consent_decline": remove_consent(frm); send("Entendido. No usare el bot contigo. Si cambias de opinion, escribe Hola y vuelve a aceptar.")
+            if btn_id == "consent_accept": save_consent(frm); send("✅ ¡Gracias! Consentimiento aceptado.\n\n🎙 Ahora envía un audio de hasta 10 min y te lo transcribo.")
+            elif btn_id == "consent_decline": remove_consent(frm); send("❌ Entendido. No usaré el bot contigo.\nSi cambias de opinión, escribe \"Hola\" y vuelve a aceptar.")
             return "OK", 200
         if typ == "text":
             txt = m['text']['body'].strip(); print(f"TEXT from {frm}: {txt}", flush=True); up = txt.upper(); PENDING = globals().setdefault("PENDING_BORRAR", {})
             if up == "TEST_PAYWALL" and ADMIN_PHONE and frm == ADMIN_PHONE: send_paywall(frm, "ru"); return "OK", 200
             if up == "PAGAR":
-                if is_paid(frm): send("Tu suscripcion ya esta activa. Envia un audio y te lo transcribo sin limites."); return "OK", 200
+                if is_paid(frm): send("✅ Tu suscripcion ya esta activa.\n\nEnvia un audio y te lo transcribo sin limites."); return "OK", 200
                 tx_id = check_sumup_payment(frm)
                 if tx_id:
-                    c = db(); c.execute("INSERT OR IGNORE INTO paid_tx (tx_id, phone, paid_at) VALUES (?, ?, ?)", (tx_id, frm, datetime.datetime.now(datetime.timezone.utc).isoformat())); c.commit(); c.close(); activate_paid(frm, days=30); send("Pago recibido! Tu suscripcion esta activada por 30 dias. Envia un audio y te lo transcribo sin limites.")
-                else: send("Aun no veo tu pago. Si ya pagaste, espera 1 minuto y escribe PAGAR otra vez. Si aun no pagaste, pulsa el boton abajo"); send_paywall(frm, "es")
+                    c = db(); c.execute("INSERT OR IGNORE INTO paid_tx (tx_id, phone, paid_at) VALUES (?, ?, ?)", (tx_id, frm, datetime.datetime.now(datetime.timezone.utc).isoformat())); c.commit(); c.close(); activate_paid(frm, days=30); send("✅ Pago recibido! Tu suscripcion esta activada por 30 dias.\n\nEnvia un audio y te lo transcribo sin limites.")
+                else: send("⏳ Aún no veo tu pago.\n\nSi ya pagaste, espera 1 minuto y escribe PAGAR otra vez.\n\nSi aún no pagaste, pulsa el botón abajo 👇"); send_paywall(frm, "es")
                 return "OK", 200
-            if up in ("BORRAR", "BORRAR MIS DATOS", "ELIMINAR MIS DATOS", "DELETE"): PENDING[frm] = "menu"; send("Que quieres borrar? 1. Escribe BORRAR CHAT - solo borro este chat 2. Escribe BORRAR TODO - borro TODO. Escribe 1 o 2, o CANCELAR"); return "OK", 200
-            if up == "BORRAR CHAT" or (up == "1" and PENDING.get(frm) == "menu"): PENDING.pop(frm, None); send("Listo. Borre solo este chat."); return "OK", 200
-            if up == "BORRAR TODO" or (up == "2" and PENDING.get(frm) == "menu"): PENDING[frm] = "confirm_todo"; send("Seguro? Escribe SI BORRAR TODO para confirmar, o CANCELAR."); return "OK", 200
-            if PENDING.get(frm) == "confirm_todo" and up in ("SI BORRAR TODO", "TODO", "SI", "SI", "YES", "2"): PENDING.pop(frm, None); delete_all_data(frm); send("Listo. Borre TODO."); return "OK", 200
-            if up == "CANCELAR": PENDING.pop(frm, None); send("Ok, no borre nada."); return "OK", 200
-            if up in ("NO", "NO ACEPTO", "STOP", "BAJA"): remove_consent(frm); send("Consentimiento retirado. Escribe Hola para volver a aceptar."); return "OK", 200
+            if up in ("BORRAR", "BORRAR MIS DATOS", "ELIMINAR MIS DATOS", "DELETE"): PENDING[frm] = "menu"; send("¿Qué quieres borrar?\n\n1. Escribe BORRAR CHAT - solo borro este chat\n2. Escribe BORRAR TODO - borro TODO\n\nEscribe 1 o 2, o CANCELAR"); return "OK", 200
+            if up == "BORRAR CHAT" or (up == "1" and PENDING.get(frm) == "menu"): PENDING.pop(frm, None); send("Listo. Borré solo este chat. Tu contador y tus días gratis siguen intactos."); return "OK", 200
+            if up == "BORRAR TODO" or (up == "2" and PENDING.get(frm) == "menu"): PENDING[frm] = "confirm_todo"; send("¿Seguro? Si borras TODO perderás tu contador y tu periodo gratis. Escribe SI BORRAR TODO para confirmar, o CANCELAR para dejarlo."); return "OK", 200
+            if PENDING.get(frm) == "confirm_todo" and up in ("SI BORRAR TODO", "TODO", "SI", "SI", "YES", "2"): PENDING.pop(frm, None); delete_all_data(frm); send("Listo. Borré TODO: tu consentimiento, tu contador y tus últimas tareas."); return "OK", 200
+            if up == "CANCELAR": PENDING.pop(frm, None); send("Ok, no borré nada. Todo sigue como estaba."); return "OK", 200
+            if up in ("NO", "NO ACEPTO", "STOP", "BAJA"): remove_consent(frm); send("❌ Consentimiento retirado. Ya no procesaré tus audios.\nTus datos se pueden borrar por completo escribiendo BORRAR.\nEscribe \"Hola\" para volver a aceptar."); return "OK", 200
             if "@" in txt and "." in txt and len(txt) < 100:
-                _c = db(); _c.execute("CREATE TABLE IF NOT EXISTS paid_users (user TEXT PRIMARY KEY, email TEXT, paid_until TEXT)"); _c.execute("INSERT OR REPLACE INTO paid_users (user, email, paid_until) VALUES (?,?,?)", (frm, txt.lower().strip(), "PENDING")); _c.commit(); _c.close(); send("Recibido! Estoy verificando tu pago en SumUp."); return "OK", 200
+                _c = db(); _c.execute("CREATE TABLE IF NOT EXISTS paid_users (user TEXT PRIMARY KEY, email TEXT, paid_until TEXT)"); _c.execute("INSERT OR REPLACE INTO paid_users (user, email, paid_until) VALUES (?,?,?)", (frm, txt.lower().strip(), "PENDING")); _c.commit(); _c.close(); send("Recibido! Estoy verificando tu pago en SumUp.\nSi el pago esta confirmado, te activo en unas horas y te aviso aqui."); return "OK", 200
             if up in ("MIS ESTADISTICAS", "MIS ESTADISTICAS", "ESTADISTICAS", "ESTADISTICAS", "MI CONTADOR", "STATS"):
                 row = get_my_stats(frm)
-                if not row: send("Aun no tienes transcripciones. Envia un audio y aqui aparecera tu contador.")
+                if not row:
+                    send("📊 Aún no tienes transcripciones.\nEnvía un audio y aquí aparecerá tu contador.")
                 else:
-                    now_mad = datetime.datetime.now(ZoneInfo("Europe/Madrid")); today_mad = now_mad.strftime("%Y-%m-%d"); first_seen = row[3]; daily_date = row[4]; daily_count = row[5] or 0
-                    if daily_date != today_mad: daily_count = 0
-                    if is_paid(frm): trial_line = "Suscripcion activa - sin limites"
+                    now_mad = datetime.datetime.now(ZoneInfo("Europe/Madrid"))
+                    today_mad = now_mad.strftime("%Y-%m-%d")
+                    first_seen = row[3]; daily_date = row[4]; daily_count = row[5] or 0
+                    if daily_date != today_mad:
+                        daily_count = 0
+                    if is_paid(frm):
+                        trial_line = "✅ Suscripción activa · sin límites"
                     elif not first_seen:
                         _c = db()
-                        if already_used_trial(_c, frm): trial_line = "Prueba terminada. Hoy: 0 / 5 gratuitas"
-                        else: mark_trial_used(_c, frm, today_mad); _c.commit(); trial_line = "Prueba gratuita: 7 dias"
+                        if already_used_trial(_c, frm):
+                            trial_line = "💳 Prueba terminada. Hoy: 0 / 5 gratuitas"
+                        else:
+                            mark_trial_used(_c, frm, today_mad); _c.commit(); trial_line = "🎁 Prueba gratuita: 7 días"
                         _c.close()
                     else:
                         fs = datetime.datetime.fromisoformat(first_seen)
-                        if fs.tzinfo is None: fs = fs.replace(tzinfo=ZoneInfo("Europe/Madrid"))
-                        days_passed = (now_mad - fs).days; trial_line = f"Prueba gratuita: quedan {7 - days_passed} dias" if days_passed < 7 else f"Prueba terminada. Hoy: {daily_count} / 5 gratuitas"
-                    send(f"Tus estadisticas:\n- Transcripciones: {row[0]}\n- Ultima: {row[1][:16] if row[1] else '-'}\n- {trial_line}\n- En total te ahorre ~{row[6]} min de escucha.\n\nUltimas tareas:\n{row[2] or '- Sin tareas concretas.'}")
+                        if fs.tzinfo is None:
+                            fs = fs.replace(tzinfo=ZoneInfo("Europe/Madrid"))
+                        days_passed = (now_mad - fs).days
+                        trial_line = f"🎁 Prueba gratuita: quedan {7 - days_passed} días" if days_passed < 7 else f"📅 Prueba terminada. Hoy: {daily_count} / 5 gratuitas"
+                    send(f"📊 Tus estadísticas:\n• Transcripciones: {row[0]}\n• Última: {row[1][:16] if row[1] else '-'}\n• {trial_line}\n• ⏱ En total te ahorré ~{row[6]} min de escucha.\n\n📋 Últimas tareas:\n{row[2] or '• Sin tareas concretas.'}")
                 return "OK", 200
             if not has_consent(frm): send_consent(); return "OK", 200
-            send("Estoy aqui! Reenviame ese audio y te lo dejo clarito en 10 segundos. Escribe MIS ESTADISTICAS para ver tu contador."); return "OK", 200
+            send("🎙 Estoy aquí! Reenvíame ese audio que te da pereza escuchar y te lo dejo clarito en 10 segundos.\n\nEscribe \"MIS ESTADISTICAS\" para ver tu contador."); return "OK", 200
         if typ in ("audio", "voice"):
-            if not has_consent(frm): send_consent(); send("Primero pulsa Si, acepto arriba y vuelve a enviar el audio."); return "OK", 200
+            if not has_consent(frm): send_consent(); send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio."); return "OK", 200
             allowed, trial_left, daily_n = check_limit(frm)
             if not allowed:
                 if is_paid(frm): pass
-                else: send(f"Has usado tus 5 transcripciones gratuitas de hoy. Tu semana gratuita ya termino. Para seguir sin limites: 1 mes - {SUMUP_AMOUNT:.2f} EUR"); send_paywall(frm, "es"); return "OK", 200
+                else: send(f"Has usado tus 5 transcripciones gratuitas de hoy.\n\nTu semana gratuita ya termino.\n\nPara seguir sin limites:\n\n1 mes - {SUMUP_AMOUNT:.2f} EUR"); send_paywall(frm, "es"); return "OK", 200
             send_typing_fast(m.get('id'))
             aid = m['audio']['id']; info = requests.get(f"https://graph.facebook.com/v19.0/{aid}", headers={"Authorization": f"Bearer {TOKEN}"}).json()
-            if 'url' not in info: send("Error al descargar el audio"); return "OK", 200
+            if 'url' not in info: send("❌ Error al descargar el audio"); return "OK", 200
             aud = requests.get(info['url'], headers={"Authorization": f"Bearer {TOKEN}"}).content
             with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tf:
                 tf.write(aud); tf.flush(); path = tf.name
                 with open(path, 'rb') as f: r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": f"Bearer {GROQ_KEY}"}, files={"file": f}, data={"model": "whisper-large-v3"})
                 os.unlink(path)
             if r.status_code == 200:
-                text = r.json().get('text', ''); send_typing_fast(m.get('id')); tasks = extract_tasks(text); datos = extract_datos(text); palabras = len(text.split()); ahorrado = max(1, round(palabras / 150)); n, total_min = bump_counter(frm, tasks, ahorrado); intro = "Uff, este audio era un rollo. Te lo deje clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes:"
+                text = r.json().get('text', ''); send_typing_fast(m.get('id')); tasks = extract_tasks(text); datos = extract_datos(text); palabras = len(text.split()); ahorrado = max(1, round(palabras / 150)); n, total_min = bump_counter(frm, tasks, ahorrado); intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
                 msg = f"{intro}\n\n{text}"
-                if datos: msg += f"\n\nDatos clave:\n{datos}"
-                msg += f"\n\nTareas:\n{tasks or '- Sin tareas concretas.'}"; msg += f"\n\nTe ahorre ~{ahorrado} min de escucha."; msg += f"\n\nEsta es tu transcripcion #{n}."; send(msg[:3900])
-            else: send(f"Error: {r.text[:300]}")
+                if datos: msg += f"\n\n⚡ Datos clave:\n{datos}"
+                msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"; msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."; msg += f"\n\n📊 Esta es tu transcripción #{n}."; send(msg[:3900])
+            else: send(f"❌ Error: {r.text[:300]}")
     except Exception as e: print(e)
     return "OK", 200
 SUMUP_CLIENT_ID = os.environ.get("SUMUP_CLIENT_ID", "")
@@ -298,7 +326,7 @@ def sumup_webhook():
         data = request.get_json(force=True, silent=True) or {}; ref = data.get("checkout_reference") or data.get("reference") or ""; status = str(data.get("status") or data.get("payload", {}).get("status") or "").upper()
         if ref and ("PAID" in status or "SUCCESS" in status or "COMPLETE" in status or status == ""):
             until = activate_paid(ref, days=30)
-            try: requests.post(f"https://graph.facebook.com/v19.0/{PHONE_ID}/messages", headers={"Authorization": f"Bearer {TOKEN}"}, json={"messaging_product": "whatsapp", "to": ref, "text": {"body": "Pago recibido! Tu suscripcion esta activada por 30 dias. Envia un audio y te lo transcribo sin limites."}}, timeout=10)
+            try: requests.post(f"https://graph.facebook.com/v19.0/{PHONE_ID}/messages", headers={"Authorization": f"Bearer {TOKEN}"}, json={"messaging_product": "whatsapp", "to": ref, "text": {"body": "✅ Pago recibido! Tu suscripcion esta activada por 30 dias.\n\nEnvia un audio y te lo transcribo sin limites."}}, timeout=10)
             except Exception as e: print(f" notify paid error: {e}", flush=True)
         return "OK", 200
     except Exception as e: print(f" sumup webhook error: {e}", flush=True); return "OK", 200
