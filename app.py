@@ -179,7 +179,7 @@ def extract_datos(text):
 def send_typing(message_id):
     if not message_id: return
     try:
-        r = requests.post(f"https://graph.facebook.com/v21.0/{PHONE_ID}/messages", headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}, json={"messaging_product": "whatsapp", "status": "read", "message_id": message_id, "typing_indicator": {"type": "text"}}, timeout=10)
+        r = requests.post(f"https://graph.facebook.com/v22.0/{PHONE_ID}/messages", headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}, json={"messaging_product": "whatsapp", "status": "read", "message_id": message_id, "typing_indicator": {"type": "text"}}, timeout=10)
         print(f"TYPING: {r.status_code} {r.text[:200]}", flush=True)
     except Exception as e: print(f"typing error: {e}", flush=True)
 def send_paywall(to, user_lang="es"):
@@ -325,8 +325,3 @@ def sumup_webhook():
     except Exception as e: print(f" sumup webhook error: {e}", flush=True); return "OK", 200
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000)); app.run(host="0.0.0.0", port=port)
-
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
