@@ -134,6 +134,52 @@ def _call_tasks_model(model, text):
     print(f"tasks {model}: {r.status_code} {r.text[:500]}", flush=True)
     if r.status_code != 200: return ""
     return (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
+    # === РЕЖИМ «КАЧЕСТВО» — всегда включен ===
+QUALITY_MODE = True
+
+def transcribe_mixed(path):
+    # ПРОХОД 1 — определяем язык
+    with open(path, 'rb') as f:
+        r1 = requests.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {GROQ_KEY}"},
+            files={"file": f},
+            data={"model": "whisper-large-v3-turbo", "temperature": "0.0", "response_format": "verbose_json"},
+            timeout=60,
+        )
+    if r1.status_code != 200:
+        return "", ""
+    j1 = r1.json()
+    detected = (j1.get("language") or "").lower()
+    text1 = j1.get("text", "")
+
+    lang_map = {"russian": "ru", "spanish": "es", "ukrainian": "uk", "english": "en"}
+    lang_code = lang_map.get(detected, "")
+
+    # Проверка смеси: кириллица + латиница в одном тексте
+    has_cyr = any('а' <= c <= 'я' or 'А' <= c <= 'Я' or c in 'іїєґІЇЄҐ' for c in text1)
+    has_lat = any('a' <= c.lower() <= 'z' for c in text1)
+    is_mixed = has_cyr and has_lat and len(text1) > 50
+
+    # Если смесь — ПРОХОД 2 с forced языком. Это и есть «Качество»
+    if is_mixed and lang_code:
+        with open(path, 'rb') as f:
+            r2 = requests.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {GROQ_KEY}"},
+                files={"file": f},
+                data={
+                    "model": "whisper-large-v3",
+                    "temperature": "0.0",
+                    "language": lang_code,
+                    "response_format": "verbose_json",
+                    "prompt": "Nota de voz con mezcla de ruso, español y ucraniano. Transcribe TODO tal cual, sin traducir. Mantén cada idioma como se habló, no mezcles palabras.",
+                },
+                timeout=60,
+            )
+        if r2.status_code == 200:
+            return r2.json().get("text", text1), detected
+    return text1, detected
 def extract_tasks(text):
     if not GROQ_KEY or not text.strip(): return "- Sin tareas concretas."
     out = ""
