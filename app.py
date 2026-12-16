@@ -1,5 +1,5 @@
 from flask import Flask, request
-import requests, os, tempfile, threading, sqlite3, datetime, html, libsql
+import requests, os, tempfile, threading, sqlite3, datetime, html, libsql, subprocess
 from zoneinfo import ZoneInfo
 from trial_guard import create_trial_table, already_used_trial, mark_trial_used, hash_phone
 app = Flask(__name__)
@@ -344,7 +344,7 @@ def webhook():
             if 'url' not in info: send("❌ Error al descargar el audio"); return "OK", 200
             aud = requests.get(info['url'], headers={"Authorization": f"Bearer {TOKEN}"}).content
             # БЛОК 12 — КАЧЕСТВО: нормализация + 2 прохода + саммари параллельно
-import subprocess
+
 try:
     norm_path = path.replace(".ogg", "_norm.wav")
     subprocess.run([
