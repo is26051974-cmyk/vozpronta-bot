@@ -337,13 +337,13 @@ def webhook():
             if not has_consent(frm): send_consent(); send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio."); return "OK", 200
             allowed, trial_left, daily_n = check_limit(frm)
            
-            if typ in ("audio", "voice"):
-                if not has_consent(frm):
-                    send_consent()
-                    send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio.")
-                    return "OK", 200
-                allowed, trial_left, daily_n = check_limit(frm)
-                if not allowed:
+                   if typ in ("audio", "voice"):
+            if not has_consent(frm):
+                send_consent()
+                send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio.")
+                return "OK", 200
+            allowed, trial_left, daily_n = check_limit(frm)
+            if not allowed:
                 if is_paid(frm):
                     pass
                 else:
@@ -364,7 +364,6 @@ def webhook():
                 tf.write(aud)
                 tf.flush()
                 path = tf.name
-            # БЕЗ ffmpeg пока - только чтобы бот запустился
             text, detected_lang = transcribe_mixed(path)
             os.unlink(path)
             if not text or len(text.strip()) < 3:
