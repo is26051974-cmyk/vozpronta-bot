@@ -362,6 +362,18 @@ def webhook():
                 tf.write(aud)
                 tf.flush()
                 path = tf.name
+            # БЛОК 13 - КАЧЕСТВО: чистка шума перед распознаванием
+            try:
+                norm_path = path.replace(".ogg", "_norm.wav")
+                subprocess.run([
+                    "ffmpeg", "-y", "-i", path,
+                    "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+                    "-ar", "16000", "-ac", "1", norm_path
+                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                if os.path.exists(norm_path) and os.path.getsize(norm_path) > 1000:
+                    path = norm_path
+            except Exception as e:
+                print(f"ffmpeg norm failed: {e}", flush=True)
             text, detected_lang = transcribe_mixed(path)
             os.unlink(path)
             if not text or len(text.strip()) < 3:
@@ -382,7 +394,9 @@ def webhook():
             msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
             msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
             msg += f"\n\n📊 Esta es tu transcripción #{n}."
-            send(msg[:3900])
+            # Режем на части, а не обрезаем
+            for i in range(0, len(msg), 3800):
+                send(msg[i:i+3800])
     except Exception as e: print(f"sumup callback error: {e}", flush=True)
     return "SumUp callback recibido, revisa logs", 200
 @app.route('/sumup-webhook', methods=['POST'])
