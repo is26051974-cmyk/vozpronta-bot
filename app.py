@@ -310,7 +310,7 @@ def process_audio_background(frm, msg_id, path):
     except Exception as e:
         print(f"background audio error: {e}", flush=True)
         send("❌ Hubo un error procesando ese audio largo. Prueba con uno más corto, porfa.")
-        @app.route('/webhook', methods=['POST'])
+@app.route('/webhook', methods=['POST'])
 def webhook():
     try:
         data = request.get_json(force=True, silent=True) or {}; print(f"POST WEBHOOK: {data}", flush=True)
