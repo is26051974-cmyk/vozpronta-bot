@@ -222,7 +222,7 @@ def extract_datos(text):
 
 def send_typing_fast(message_id):
     # В отдельном потоке - не ждем ответа Meta, не блокируем webhook
-    threading.Thread(target=send_typing, args=(message_id,), daemon=True).start()
+    threading.Thread(target=process_audio_background, args=(frm, m.get('id'), path), daemon=True).start()
 
 def send_typing(message_id):
     if not message_id: return
