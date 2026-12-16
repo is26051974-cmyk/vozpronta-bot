@@ -268,6 +268,48 @@ def verify():
     if challenge: return challenge, 200
     return "ok", 200
 @app.route('/webhook', methods=['POST'])
+def process_audio_background(frm, msg_id, path):
+    try:
+        # БЛОК 13 - быстрый фильтр
+        try:
+            norm_path = path.replace(".ogg", "_norm.wav")
+            subprocess.run([
+                "ffmpeg", "-y", "-i", path,
+                "-af", "highpass=f=80,afftdn=nf=-20,volume=6dB",
+                "-ar", "16000", "-ac", "1", norm_path
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+            if os.path.exists(norm_path) and os.path.getsize(norm_path) > 1000:
+                path = norm_path
+        except Exception as e:
+            print(f"ffmpeg norm failed: {e}", flush=True)
+        text, detected_lang = transcribe_mixed(path)
+        try:
+            os.unlink(path)
+        except:
+            pass
+        if not text or len(text.strip()) < 3:
+            send("🎙 Ese audio se escuchó con mucho ruido y no pude entenderlo bien.\n\nPrueba a grabarlo de nuevo un poco más cerca y sin música de fondo, ¿vale?")
+            return
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            f_tasks = ex.submit(extract_tasks, text)
+            f_datos = ex.submit(extract_datos, text)
+            tasks = f_tasks.result()
+            datos = f_datos.result()
+        palabras = len(text.split())
+        ahorrado = max(1, round(palabras / 150))
+        n, total_min = bump_counter(frm, tasks, ahorrado)
+        intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
+        msg = f"{intro}\n\n{text}"
+        if datos:
+            msg += f"\n\n⚡ Datos clave:\n{datos}"
+        msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
+        msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
+        msg += f"\n\n📊 Esta es tu transcripción #{n}."
+        for i in range(0, len(msg), 3800):
+            send(msg[i:i+3800])
+    except Exception as e:
+        print(f"background audio error: {e}", flush=True)
+        send("❌ Hubo un error procesando ese audio largo. Prueba con uno más corto, porfa.")
 def webhook():
     try:
         data = request.get_json(force=True, silent=True) or {}; print(f"POST WEBHOOK: {data}", flush=True)
