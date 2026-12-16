@@ -367,7 +367,7 @@ def webhook():
                 norm_path = path.replace(".ogg", "_norm.wav")
                 subprocess.run([
                     "ffmpeg", "-y", "-i", path,
-                    "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+                    "-af", "highpass=f=80,afftdn=nf=-20,volume=6dB",
                     "-ar", "16000", "-ac", "1", norm_path
                 ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
                 if os.path.exists(norm_path) and os.path.getsize(norm_path) > 1000:
