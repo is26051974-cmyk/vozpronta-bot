@@ -336,7 +336,7 @@ def webhook():
         if typ in ("audio", "voice"):
             if not has_consent(frm): send_consent(); send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio."); return "OK", 200
             allowed, trial_left, daily_n = check_limit(frm)
-            if not allowed:
+           
             if typ in ("audio", "voice"):
             if not has_consent(frm):
                 send_consent()
