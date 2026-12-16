@@ -1,5 +1,5 @@
 from flask import Flask, request
-import requests, os, tempfile, threading, sqlite3, datetime, html, libsql, subprocess, concurrent.futures
+import requests, os, tempfile, threading, sqlite3, datetime, html, libsql
 from zoneinfo import ZoneInfo
 from trial_guard import create_trial_table, already_used_trial, mark_trial_used, hash_phone
 app = Flask(__name__)
@@ -134,52 +134,6 @@ def _call_tasks_model(model, text):
     print(f"tasks {model}: {r.status_code} {r.text[:500]}", flush=True)
     if r.status_code != 200: return ""
     return (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
-    # === РЕЖИМ «КАЧЕСТВО» — всегда включен ===
-QUALITY_MODE = True
-
-def transcribe_mixed(path):
-    # ПРОХОД 1 — определяем язык
-    with open(path, 'rb') as f:
-        r1 = requests.post(
-            "https://api.groq.com/openai/v1/audio/transcriptions",
-            headers={"Authorization": f"Bearer {GROQ_KEY}"},
-            files={"file": f},
-            data={"model": "whisper-large-v3-turbo", "temperature": "0.0", "response_format": "verbose_json"},
-            timeout=60,
-        )
-    if r1.status_code != 200:
-        return "", ""
-    j1 = r1.json()
-    detected = (j1.get("language") or "").lower()
-    text1 = j1.get("text", "")
-
-    lang_map = {"russian": "ru", "spanish": "es", "ukrainian": "uk", "english": "en"}
-    lang_code = lang_map.get(detected, "")
-
-    # Проверка смеси: кириллица + латиница в одном тексте
-    has_cyr = any('а' <= c <= 'я' or 'А' <= c <= 'Я' or c in 'іїєґІЇЄҐ' for c in text1)
-    has_lat = any('a' <= c.lower() <= 'z' for c in text1)
-    is_mixed = has_cyr and has_lat and len(text1) > 50
-
-    # Если смесь — ПРОХОД 2 с forced языком. Это и есть «Качество»
-    if is_mixed and lang_code:
-        with open(path, 'rb') as f:
-            r2 = requests.post(
-                "https://api.groq.com/openai/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {GROQ_KEY}"},
-                files={"file": f},
-                data={
-                    "model": "whisper-large-v3",
-                    "temperature": "0.0",
-                    "language": lang_code,
-                    "response_format": "verbose_json",
-                    "prompt": "Nota de voz con mezcla de ruso, español y ucraniano. Transcribe TODO tal cual, sin traducir. Mantén cada idioma como se habló, no mezcles palabras.",
-                },
-                timeout=60,
-            )
-        if r2.status_code == 200:
-            return r2.json().get("text", text1), detected
-    return text1, detected
 def extract_tasks(text):
     if not GROQ_KEY or not text.strip(): return "- Sin tareas concretas."
     out = ""
@@ -222,7 +176,7 @@ def extract_datos(text):
 
 def send_typing_fast(message_id):
     # В отдельном потоке - не ждем ответа Meta, не блокируем webhook
-    threading.Thread(target=process_audio_background, args=(frm, m.get('id'), path), daemon=True).start()
+    threading.Thread(target=send_typing, args=(message_id,), daemon=True).start()
 
 def send_typing(message_id):
     if not message_id: return
@@ -267,49 +221,6 @@ def verify():
     if token == VERIFY_TOKEN and challenge: return challenge, 200
     if challenge: return challenge, 200
     return "ok", 200
-
-def process_audio_background(frm, msg_id, path):
-    try:
-        # БЛОК 13 - быстрый фильтр
-        try:
-            norm_path = path.replace(".ogg", "_norm.wav")
-            subprocess.run([
-                "ffmpeg", "-y", "-i", path,
-                "-af", "highpass=f=80,afftdn=nf=-20,volume=6dB",
-                "-ar", "16000", "-ac", "1", norm_path
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-            if os.path.exists(norm_path) and os.path.getsize(norm_path) > 1000:
-                path = norm_path
-        except Exception as e:
-            print(f"ffmpeg norm failed: {e}", flush=True)
-        text, detected_lang = transcribe_mixed(path)
-        try:
-            os.unlink(path)
-        except:
-            pass
-        if not text or len(text.strip()) < 3:
-            send("🎙 Ese audio se escuchó con mucho ruido y no pude entenderlo bien.\n\nPrueba a grabarlo de nuevo un poco más cerca y sin música de fondo, ¿vale?")
-            return
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-            f_tasks = ex.submit(extract_tasks, text)
-            f_datos = ex.submit(extract_datos, text)
-            tasks = f_tasks.result()
-            datos = f_datos.result()
-        palabras = len(text.split())
-        ahorrado = max(1, round(palabras / 150))
-        n, total_min = bump_counter(frm, tasks, ahorrado)
-        intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
-        msg = f"{intro}\n\n{text}"
-        if datos:
-            msg += f"\n\n⚡ Datos clave:\n{datos}"
-        msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
-        msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
-        msg += f"\n\n📊 Esta es tu transcripción #{n}."
-        for i in range(0, len(msg), 3800):
-            send(msg[i:i+3800])
-    except Exception as e:
-        print(f"background audio error: {e}", flush=True)
-        send("❌ Hubo un error procesando ese audio largo. Prueba con uno más corto, porfa.")
 @app.route('/webhook', methods=['POST'])
 def webhook():
     try:
@@ -378,68 +289,35 @@ def webhook():
             send("🎙 Estoy aquí! Reenvíame ese audio que te da pereza escuchar y te lo dejo clarito en 10 segundos.\n\nEscribe \"MIS ESTADISTICAS\" para ver tu contador."); return "OK", 200
         if typ in ("audio", "voice"):
             if not has_consent(frm): send_consent(); send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio."); return "OK", 200
-        if typ in ("audio", "voice"):
-            if not has_consent(frm):
-                send_consent()
-                send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio.")
-                return "OK", 200
             allowed, trial_left, daily_n = check_limit(frm)
             if not allowed:
-                if is_paid(frm):
-                    pass
-                else:
-                    send(f"Has usado tus 5 transcripciones gratuitas de hoy.\n\nTu semana gratuita ya termino.\n\nPara seguir sin limites:\n\n1 mes - {SUMUP_AMOUNT:.2f} EUR")
-                    send_paywall(frm, "es")
-                    return "OK", 200
+                if is_paid(frm): pass
+                else: send(f"Has usado tus 5 transcripciones gratuitas de hoy.\n\nTu semana gratuita ya termino.\n\nPara seguir sin limites:\n\n1 mes - {SUMUP_AMOUNT:.2f} EUR"); send_paywall(frm, "es"); return "OK", 200
             send_typing_fast(m.get('id'))
-            aid = m['audio']['id']
-            info = requests.get(f"https://graph.facebook.com/v21.0/{aid}", headers={"Authorization": f"Bearer {TOKEN}"}).json()
-            if 'url' not in info:
-                send("❌ Error al descargar el audio")
-                return "OK", 200
+            aid = m['audio']['id']; info = requests.get(f"https://graph.facebook.com/v19.0/{aid}", headers={"Authorization": f"Bearer {TOKEN}"}).json()
+            if 'url' not in info: send("❌ Error al descargar el audio"); return "OK", 200
             aud = requests.get(info['url'], headers={"Authorization": f"Bearer {TOKEN}"}).content
-            if len(aud) < 3000:
-                send("🎙 No escuché casi nada en ese audio, ¿puedes repetirlo un poco más cerca del micrófono?")
-                return "OK", 200
             with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tf:
-                tf.write(aud)
-                tf.flush()
-                path = tf.name
-            # БЛОК 13 - КАЧЕСТВО: чистка шума перед распознаванием
-            try:
-                norm_path = path.replace(".ogg", "_norm.wav")
-                subprocess.run([
-                    "ffmpeg", "-y", "-i", path,
-                    "-af", "highpass=f=80,afftdn=nf=-20,volume=6dB",
-                    "-ar", "16000", "-ac", "1", norm_path
-                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-                if os.path.exists(norm_path) and os.path.getsize(norm_path) > 1000:
-                    path = norm_path
-            except Exception as e:
-                print(f"ffmpeg norm failed: {e}", flush=True)
-            text, detected_lang = transcribe_mixed(path)
-            os.unlink(path)
-            if not text or len(text.strip()) < 3:
-                send("🎙 Ese audio se escuchó con mucho ruido y no pude entenderlo bien.\n\nPrueba a grabarlo de nuevo un poco más cerca y sin música de fondo, ¿vale?")
-                return "OK", 200
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-                f_tasks = ex.submit(extract_tasks, text)
-                f_datos = ex.submit(extract_datos, text)
-                tasks = f_tasks.result()
-                datos = f_datos.result()
-            palabras = len(text.split())
-            ahorrado = max(1, round(palabras / 150))
-            n, total_min = bump_counter(frm, tasks, ahorrado)
-            intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
-            msg = f"{intro}\n\n{text}"
-            if datos:
-                msg += f"\n\n⚡ Datos clave:\n{datos}"
-            msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
-            msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
-            msg += f"\n\n📊 Esta es tu transcripción #{n}."
-            # Режем на части, а не обрезаем
-            for i in range(0, len(msg), 3800):
-                send(msg[i:i+3800])
+                tf.write(aud); tf.flush(); path = tf.name
+                with open(path, 'rb') as f: r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": f"Bearer {GROQ_KEY}"}, files={"file": f}, data={"model": "whisper-large-v3"})
+                os.unlink(path)
+            if r.status_code == 200:
+                text = r.json().get('text', ''); send_typing_fast(m.get('id')); tasks = extract_tasks(text); datos = extract_datos(text); palabras = len(text.split()); ahorrado = max(1, round(palabras / 150)); n, total_min = bump_counter(frm, tasks, ahorrado); intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
+                msg = f"{intro}\n\n{text}"
+                if datos: msg += f"\n\n⚡ Datos clave:\n{datos}"
+                msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"; msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."; msg += f"\n\n📊 Esta es tu transcripción #{n}."; send(msg[:3900])
+            else: send(f"❌ Error: {r.text[:300]}")
+    except Exception as e: print(e)
+    return "OK", 200
+SUMUP_CLIENT_ID = os.environ.get("SUMUP_CLIENT_ID", "")
+SUMUP_CLIENT_SECRET = os.environ.get("SUMUP_CLIENT_SECRET", "")
+@app.route('/sumup-callback')
+def sumup_callback():
+    code = request.args.get("code", "")
+    if not code: return "No code", 400
+    try:
+        r = requests.post("https://api.sumup.com/token", json={"grant_type": "authorization_code", "client_id": SUMUP_CLIENT_ID, "client_secret": SUMUP_CLIENT_SECRET, "code": code, "redirect_uri": f"{PUBLIC_URL}"}, timeout=15); data = r.json()
+        if "access_token" in data: return "SumUp conectado! Puedes cerrar esta ventana y volver a WhatsApp.", 200
     except Exception as e: print(f"sumup callback error: {e}", flush=True)
     return "SumUp callback recibido, revisa logs", 200
 @app.route('/sumup-webhook', methods=['POST'])
