@@ -343,10 +343,46 @@ def webhook():
             aid = m['audio']['id']; info = requests.get(f"https://graph.facebook.com/v19.0/{aid}", headers={"Authorization": f"Bearer {TOKEN}"}).json()
             if 'url' not in info: send("❌ Error al descargar el audio"); return "OK", 200
             aud = requests.get(info['url'], headers={"Authorization": f"Bearer {TOKEN}"}).content
-            with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tf:
-                tf.write(aud); tf.flush(); path = tf.name
-                with open(path, 'rb') as f: r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": f"Bearer {GROQ_KEY}"}, files={"file": f}, data={"model": "whisper-large-v3"})
-                os.unlink(path)
+            # БЛОК 12 — КАЧЕСТВО: нормализация + 2 прохода + саммари параллельно
+import subprocess
+try:
+    norm_path = path.replace(".ogg", "_norm.wav")
+    subprocess.run([
+        "ffmpeg", "-y", "-i", path,
+        "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-ar", "16000", "-ac", "1", norm_path
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    import os as _os
+    if _os.path.exists(norm_path) and _os.path.getsize(norm_path) > 1000:
+        path = norm_path
+except Exception as e:
+    print(f"ffmpeg norm failed: {e}", flush=True)
+
+text, detected_lang = transcribe_mixed(path)
+os.unlink(path)
+
+if not text or len(text.strip()) < 3:
+    send("🎙 Ese audio se escuchó con mucho ruido y no pude entenderlo bien.\n\nPrueba a grabarlo de nuevo un poco más cerca y sin música de fondo, ¿vale?")
+    return "OK", 200
+
+# Саммари параллельно — чтобы компенсировать время 2-го прохода
+import concurrent.futures
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+    f_tasks = ex.submit(extract_tasks, text)
+    f_datos = ex.submit(extract_datos, text)
+    tasks = f_tasks.result()
+    datos = f_datos.result()
+
+palabras = len(text.split())
+ahorrado = max(1, round(palabras / 150))
+n, total_min = bump_counter(frm, tasks, ahorrado)
+intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
+msg = f"{intro}\n\n{text}"
+if datos: msg += f"\n\n⚡ Datos clave:\n{datos}"
+msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
+msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
+msg += f"\n\n📊 Esta es tu transcripción #{n}."
+send(msg[:3900])
             if r.status_code == 200:
                 text = r.json().get('text', ''); send_typing_fast(m.get('id')); tasks = extract_tasks(text); datos = extract_datos(text); palabras = len(text.split()); ahorrado = max(1, round(palabras / 150)); n, total_min = bump_counter(frm, tasks, ahorrado); intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
                 msg = f"{intro}\n\n{text}"
