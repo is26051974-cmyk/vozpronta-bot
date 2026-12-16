@@ -335,9 +335,7 @@ def webhook():
             send("🎙 Estoy aquí! Reenvíame ese audio que te da pereza escuchar y te lo dejo clarito en 10 segundos.\n\nEscribe \"MIS ESTADISTICAS\" para ver tu contador."); return "OK", 200
         if typ in ("audio", "voice"):
             if not has_consent(frm): send_consent(); send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio."); return "OK", 200
-            allowed, trial_left, daily_n = check_limit(frm)
-           
-                   if typ in ("audio", "voice"):
+        if typ in ("audio", "voice"):
             if not has_consent(frm):
                 send_consent()
                 send("⚠ Primero pulsa \"✅ Sí, acepto\" arriba y vuelve a enviar el audio.")
