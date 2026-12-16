@@ -1,5 +1,5 @@
 from flask import Flask, request
-import requests, os, tempfile, threading, sqlite3, datetime, html, libsql, subprocess
+import requests, os, tempfile, threading, sqlite3, datetime, html, libsql, subprocess, concurrent.futures
 from zoneinfo import ZoneInfo
 from trial_guard import create_trial_table, already_used_trial, mark_trial_used, hash_phone
 app = Flask(__name__)
@@ -343,30 +343,30 @@ def webhook():
             aid = m['audio']['id']; info = requests.get(f"https://graph.facebook.com/v19.0/{aid}", headers={"Authorization": f"Bearer {TOKEN}"}).json()
             if 'url' not in info: send("❌ Error al descargar el audio"); return "OK", 200
             aud = requests.get(info['url'], headers={"Authorization": f"Bearer {TOKEN}"}).content
-            # БЛОК 12 — КАЧЕСТВО: нормализация + 2 прохода + саммари параллельно
+            # БЛОК 12 - КАЧЕСТВО: нормализация + 2 прохода
+            with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tf:
+                tf.write(aud); tf.flush(); path = tf.name
+            try:
+                norm_path = path.replace(".ogg", "_norm.wav")
+                subprocess.run([
+                    "ffmpeg", "-y", "-i", path,
+                    "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+                    "-ar", "16000", "-ac", "1", norm_path
+                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                if os.path.exists(norm_path) and os.path.getsize(norm_path) > 1000:
+                    path = norm_path
+            except Exception as e:
+                print(f"ffmpeg norm failed: {e}", flush=True)
 
-try:
-    norm_path = path.replace(".ogg", "_norm.wav")
-    subprocess.run([
-        "ffmpeg", "-y", "-i", path,
-        "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
-        "-ar", "16000", "-ac", "1", norm_path
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-    import os as _os
-    if _os.path.exists(norm_path) and _os.path.getsize(norm_path) > 1000:
-        path = norm_path
-except Exception as e:
-    print(f"ffmpeg norm failed: {e}", flush=True)
-
-text, detected_lang = transcribe_mixed(path)
-os.unlink(path)
+            text, detected_lang = transcribe_mixed(path)
+            os.unlink(path)
 
 if not text or len(text.strip()) < 3:
     send("🎙 Ese audio se escuchó con mucho ruido y no pude entenderlo bien.\n\nPrueba a grabarlo de nuevo un poco más cerca y sin música de fondo, ¿vale?")
     return "OK", 200
 
 # Саммари параллельно — чтобы компенсировать время 2-го прохода
-import concurrent.futures
+
 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
     f_tasks = ex.submit(extract_tasks, text)
     f_datos = ex.submit(extract_datos, text)
