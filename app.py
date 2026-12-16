@@ -267,7 +267,7 @@ def verify():
     if token == VERIFY_TOKEN and challenge: return challenge, 200
     if challenge: return challenge, 200
     return "ok", 200
-@app.route('/webhook', methods=['POST'])
+
 def process_audio_background(frm, msg_id, path):
     try:
         # БЛОК 13 - быстрый фильтр
@@ -310,6 +310,7 @@ def process_audio_background(frm, msg_id, path):
     except Exception as e:
         print(f"background audio error: {e}", flush=True)
         send("❌ Hubo un error procesando ese audio largo. Prueba con uno más corto, porfa.")
+        @app.route('/webhook', methods=['POST'])
 def webhook():
     try:
         data = request.get_json(force=True, silent=True) or {}; print(f"POST WEBHOOK: {data}", flush=True)
