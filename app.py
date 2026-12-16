@@ -366,7 +366,6 @@ if not text or len(text.strip()) < 3:
     return "OK", 200
 
 # Саммари параллельно — чтобы компенсировать время 2-го прохода
-
 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
     f_tasks = ex.submit(extract_tasks, text)
     f_datos = ex.submit(extract_datos, text)
