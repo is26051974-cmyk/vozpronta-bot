@@ -383,12 +383,6 @@ msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
 msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
 msg += f"\n\n📊 Esta es tu transcripción #{n}."
 send(msg[:3900])
-            if r.status_code == 200:
-                text = r.json().get('text', ''); send_typing_fast(m.get('id')); tasks = extract_tasks(text); datos = extract_datos(text); palabras = len(text.split()); ahorrado = max(1, round(palabras / 150)); n, total_min = bump_counter(frm, tasks, ahorrado); intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
-                msg = f"{intro}\n\n{text}"
-                if datos: msg += f"\n\n⚡ Datos clave:\n{datos}"
-                msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"; msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."; msg += f"\n\n📊 Esta es tu transcripción #{n}."; send(msg[:3900])
-            else: send(f"❌ Error: {r.text[:300]}")
     except Exception as e: print(e)
     return "OK", 200
 SUMUP_CLIENT_ID = os.environ.get("SUMUP_CLIENT_ID", "")
