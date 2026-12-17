@@ -1,5 +1,5 @@
 from flask import Flask, request
-import requests, os, tempfile, threading, sqlite3, datetime, html, libsql
+import requests, os, tempfile, threading, sqlite3, datetime, html, libsql, subprocess, re
 from zoneinfo import ZoneInfo
 from trial_guard import create_trial_table, already_used_trial, mark_trial_used, hash_phone
 app = Flask(__name__)
@@ -174,8 +174,133 @@ def extract_datos(text):
         if line.startswith("- "): lines.append(line)
     return "\n".join(lines[:8])
 
+# ===== ONLY NEW BLOCK: long / noisy audio, 2 passes, background =====
+def _bg_send(to, text):
+    try:
+        r = requests.post(f"https://graph.facebook.com/v19.0/{PHONE_ID}/messages", headers={"Authorization": f"Bearer {TOKEN}"}, json={"messaging_product": "whatsapp", "to": to, "text": {"body": text}}, timeout=20)
+        print(f"BG SEND to {to}: {r.status_code} {r.text[:300]}", flush=True)
+    except Exception as e: print(f"bg send error: {e}", flush=True)
+
+def _audio_duration(path):
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path], capture_output=True, text=True, timeout=15)
+        return float(out.stdout.strip() or 0)
+    except Exception:
+        return 0
+
+def _clean_audio(src, dst):
+    # PASS 1 - cleaning only, fast filters, NO loudnorm (it was slow)
+    # highpass removes rumble/wind, afftdn removes steady noise, volume normalises, 16k mono for Whisper
+    cmd = ["ffmpeg", "-y", "-i", src, "-af", "highpass=f=80,afftdn=nr=12:nf=-25,volume=1.4", "-ar", "16000", "-ac", "1", dst]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    print(f"CLEAN ffmpeg: {r.returncode}", flush=True)
+    if r.returncode != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+        print(f"CLEAN fallback to original, ffmpeg err: {r.stderr[-500:]}", flush=True)
+        return src
+    return dst
+
+def _transcribe_one(path):
+    # PASS 2 - transcription of cleaned audio, turbo = faster + cleaner on noisy speech
+    for model in ("whisper-large-v3-turbo", "whisper-large-v3"):
+        try:
+            with open(path, "rb") as f:
+                r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": f"Bearer {GROQ_KEY}"}, files={"file": f}, data={"model": model, "temperature": "0.0", "response_format": "text"}, timeout=180)
+            print(f"TRANSCRIBE {model}: {r.status_code} len={len(r.text)}", flush=True)
+            if r.status_code == 200 and r.text.strip():
+                return r.text.strip()
+        except Exception as e:
+            print(f"transcribe error {model}: {e}", flush=True)
+    return ""
+
+def _transcribe_long(clean_path):
+    dur = _audio_duration(clean_path)
+    print(f"TRANSCRIBE duration={dur}", flush=True)
+    if dur <= 0 or dur <= 110:
+        return _transcribe_one(clean_path)
+    parts = []
+    chunk = 90
+    t = 0
+    idx = 0
+    tmpdir = tempfile.mkdtemp()
+    while t < dur:
+        idx += 1
+        chunk_path = os.path.join(tmpdir, f"chunk{idx}.wav")
+        # 2 sec overlap helps not cut words at chunk borders
+        start = max(0, t - 2) if idx > 1 else t
+        length = chunk + (2 if idx > 1 else 0)
+        r = subprocess.run(["ffmpeg", "-y", "-ss", str(start), "-t", str(length), "-i", clean_path, "-ar", "16000", "-ac", "1", chunk_path], capture_output=True, text=True, timeout=60)
+        if r.returncode == 0 and os.path.exists(chunk_path):
+            txt = _transcribe_one(chunk_path)
+            if txt: parts.append(txt)
+        try: os.unlink(chunk_path)
+        except Exception: pass
+        t += chunk
+    try: os.rmdir(tmpdir)
+    except Exception: pass
+    return " ".join(parts).strip()
+
+def _split_text_3(text):
+    # Split by sentences into 3 balanced parts, never cut mid-sentence if possible
+    sents = re.split(r"(?<=[.!?])\s+", text.strip())
+    if len(sents) < 3:
+        # fallback: split by chars
+        n = len(text); return [text[:n//3].strip(), text[n//3:2*n//3].strip(), text[2*n//3:].strip()]
+    total = sum(len(s) for s in sents)
+    target = total / 3
+    parts, cur, cur_len = [], "", 0
+    for s in sents:
+        if cur and cur_len + len(s) > target and len(parts) < 2:
+            parts.append(cur.strip()); cur, cur_len = s, len(s)
+        else:
+            cur = (cur + " " + s).strip() if cur else s; cur_len += len(s)
+    if cur: parts.append(cur.strip())
+    while len(parts) < 3: parts.append("")
+    return parts[:3]
+
+def process_audio_background(frm, audio_id, msg_id):
+    # Runs in background thread. Webhook already returned OK.
+    raw = clean = None
+    try:
+        info = requests.get(f"https://graph.facebook.com/v19.0/{audio_id}", headers={"Authorization": f"Bearer {TOKEN}"}, timeout=20).json()
+        if "url" not in info:
+            _bg_send(frm, "❌ Error al descargar el audio"); return
+        aud = requests.get(info["url"], headers={"Authorization": f"Bearer {TOKEN}"}, timeout=60).content
+        with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tf:
+            tf.write(aud); raw = tf.name
+        clean = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
+        clean_path = _clean_audio(raw, clean)
+        text = _transcribe_long(clean_path)
+        if not text:
+            _bg_send(frm, "❌ No pude transcribir este audio. Vuelve a enviarlo, por favor."); return
+        tasks = extract_tasks(text); datos = extract_datos(text)
+        palabras = len(text.split()); ahorrado = max(1, round(palabras / 150))
+        n, total_min = bump_counter(frm, tasks, ahorrado)
+        p1, p2, p3 = _split_text_3(text)
+        intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
+        # Part 1 / 2 = pure transcription, Part 3 = end + summary/tasks/datos
+        _bg_send(frm, f"{intro}\n\n(1/3)\n\n{p1}"[:3900])
+        if p2:
+            import time as _t; _t.sleep(1)
+            _bg_send(frm, f"(2/3)\n\n{p2}"[:3900])
+        import time as _t2; _t2.sleep(1)
+        tail = f"(3/3)\n\n{p3}"
+        if datos: tail += f"\n\n⚡ Datos clave:\n{datos}"
+        tail += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
+        tail += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
+        tail += f"\n\n📊 Esta es tu transcripción #{n}."
+        _bg_send(frm, tail[:3900])
+    except Exception as e:
+        print(f"BG AUDIO ERROR: {e}", flush=True)
+        try: _bg_send(frm, "❌ Hubo un error con este audio. Vuelve a enviarlo.")
+        except Exception: pass
+    finally:
+        for p in (raw, clean):
+            try:
+                if p and os.path.exists(p): os.unlink(p)
+            except Exception: pass
+# ===== END NEW BLOCK =====
+
 def send_typing_fast(message_id):
-    # В отдельном потоке - не ждем ответа Meta, не блокируем webhook
     threading.Thread(target=send_typing, args=(message_id,), daemon=True).start()
 
 def send_typing(message_id):
@@ -228,7 +353,6 @@ def webhook():
         val = data.get('entry', [{}])[0].get('changes', [{}])[0].get('value', {})
         if 'messages' not in val: return "OK", 200
         m = val['messages'][0]; frm = m['from']; typ = m['type']
-        # Точки СРАЗУ, до любых проверок в базе - иначе Turso съедает 3-5 сек
         if typ in ("audio", "voice"):
             send_typing_fast(m.get('id'))
         def send_payload(payload):
@@ -293,20 +417,11 @@ def webhook():
             if not allowed:
                 if is_paid(frm): pass
                 else: send(f"Has usado tus 5 transcripciones gratuitas de hoy.\n\nTu semana gratuita ya termino.\n\nPara seguir sin limites:\n\n1 mes - {SUMUP_AMOUNT:.2f} EUR"); send_paywall(frm, "es"); return "OK", 200
+            # ONLY CHANGED PART: start background, return OK immediately - no download/transcribe here
             send_typing_fast(m.get('id'))
-            aid = m['audio']['id']; info = requests.get(f"https://graph.facebook.com/v19.0/{aid}", headers={"Authorization": f"Bearer {TOKEN}"}).json()
-            if 'url' not in info: send("❌ Error al descargar el audio"); return "OK", 200
-            aud = requests.get(info['url'], headers={"Authorization": f"Bearer {TOKEN}"}).content
-            with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tf:
-                tf.write(aud); tf.flush(); path = tf.name
-                with open(path, 'rb') as f: r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": f"Bearer {GROQ_KEY}"}, files={"file": f}, data={"model": "whisper-large-v3"})
-                os.unlink(path)
-            if r.status_code == 200:
-                text = r.json().get('text', ''); send_typing_fast(m.get('id')); tasks = extract_tasks(text); datos = extract_datos(text); palabras = len(text.split()); ahorrado = max(1, round(palabras / 150)); n, total_min = bump_counter(frm, tasks, ahorrado); intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
-                msg = f"{intro}\n\n{text}"
-                if datos: msg += f"\n\n⚡ Datos clave:\n{datos}"
-                msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"; msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."; msg += f"\n\n📊 Esta es tu transcripción #{n}."; send(msg[:3900])
-            else: send(f"❌ Error: {r.text[:300]}")
+            aid = m['audio']['id']
+            threading.Thread(target=process_audio_background, args=(frm, aid, m.get('id')), daemon=True).start()
+            return "OK", 200
     except Exception as e: print(e)
     return "OK", 200
 SUMUP_CLIENT_ID = os.environ.get("SUMUP_CLIENT_ID", "")
