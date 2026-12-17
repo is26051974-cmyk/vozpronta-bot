@@ -270,18 +270,31 @@ def extract_summary(text):
                 if out: return out
         except Exception as e: print(f"summary error {model}: {e}", flush=True)
     return ""
+# Hallucination filter only: Whisper invents these on silence/pauses
+_HALLUC = [
+    "Субтитры делал DimaTorzok", "Субтитры сделал DimaTorzok", "DimaTorzok",
+    "Субтитры делал", "Субтитры сделал", "Субтитры создавал",
+    "Существует множество таких компаний, которые могут помочь в развитии бизнеса",
+    "Существует множество компаний, которые могут помочь в развитии бизнеса",
+    "Спасибо за просмотр", "Спасибо за просмотр!", "Подписывайтесь на канал", "Ставьте лайки",
+    "Thank you for watching", "Thanks for watching", "Subtitles by", "Subtítulos por",
+    "Gracias por ver este video", "No olvides suscribirte",
+]
+def _strip_hallucinations(text):
+    out = text or ""
+    for ph in _HALLUC:
+        out = out.replace(ph, "")
+    out = "\n".join([ln.strip() for ln in out.splitlines() if ln.strip()])
+    return out.strip()
 def _dedupe_and_paragraphs(text):
     sents = re.split(r"(?<=[.!?])\s+", text.strip())
     out = []
     for sent in sents:
         sent = sent.strip()
         if not sent: continue
-        # drop exact / near duplicate consecutive sentence (chunk border repeat)
         if out and sent.lower().strip(" .") == out[-1].lower().strip(" ."):
             continue
-        # drop repeated tail phrase inside sentence: "X. X" already handled; also "phrase phrase"
         out.append(sent)
-    # paragraphs every 4 sentences
     paras = [" ".join(out[i:i+4]) for i in range(0, len(out), 4)]
     return "\n\n".join(paras)
 
@@ -300,6 +313,7 @@ def process_audio_background(frm, audio_id, msg_id):
         text = _transcribe_long(clean_path)
         if not text:
             _bg_send(frm, "❌ No pude transcribir este audio. Vuelve a enviarlo, por favor."); return
+        text = _strip_hallucinations(text)
         dur = _audio_duration(clean_path)
         text = _dedupe_and_paragraphs(text)
         tasks = extract_tasks(text); datos = extract_datos(text)
@@ -307,7 +321,6 @@ def process_audio_background(frm, audio_id, msg_id):
         n, total_min = bump_counter(frm, tasks, ahorrado)
         intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
         if dur and dur <= 180:
-            # SHORT <=3 min: exactly as original - ONE message, no (1/3), no summary
             msg = f"{intro}\n\n{text}"
             if datos: msg += f"\n\n⚡ Datos clave:\n{datos}"
             msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
@@ -315,7 +328,6 @@ def process_audio_background(frm, audio_id, msg_id):
             msg += f"\n\n📊 Esta es tu transcripción #{n}."
             _bg_send(frm, msg[:3900])
             return
-        # LONG >3 min only: 3 parts, summary in last
         summary = extract_summary(text)
         p1, p2, p3 = _split_text_3(text)
         _bg_send(frm, f"{intro}\n\n(1/3)\n\n{p1}"[:3900])
