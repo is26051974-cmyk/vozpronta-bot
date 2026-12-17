@@ -191,7 +191,7 @@ def _audio_duration(path):
 def _clean_audio(src, dst):
     # PASS 1 - cleaning only, fast filters, NO loudnorm (it was slow)
     # highpass removes rumble/wind, afftdn removes steady noise, volume normalises, 16k mono for Whisper
-    cmd = ["ffmpeg", "-y", "-i", src, "-af", "highpass=f=70,afftdn=nr=8:nf=-28,volume=1.3", "-ar", "16000", "-ac", "1", dst]
+    cmd = ["ffmpeg", "-y", "-i", src, "-af", "highpass=f=80,afftdn=nr=12:nf=-25,volume=1.4", "-ar", "16000", "-ac", "1", dst]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     print(f"CLEAN ffmpeg: {r.returncode}", flush=True)
     if r.returncode != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
@@ -201,10 +201,10 @@ def _clean_audio(src, dst):
 
 def _transcribe_one(path):
     # PASS 2 - transcription of cleaned audio, turbo = faster + cleaner on noisy speech
-    for model in ("whisper-large-v3", "whisper-large-v3-turbo"):
+    for model in ("whisper-large-v3-turbo", "whisper-large-v3"):
         try:
             with open(path, "rb") as f:
-                r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": f"Bearer {GROQ_KEY}"}, files={"file": f}, data={"model": model, "temperature": "0.0", "response_format": "text", "prompt": "Transcripción fiel, con puntuación y párrafos. Conserva nombres propios tal cual: España, Unión Europea, Marruecos, Ceuta, Sáhara, Venezuela, Delcy Rodríguez, Sánchez."}, timeout=180)
+                r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", headers={"Authorization": f"Bearer {GROQ_KEY}"}, files={"file": f}, data={"model": model, "temperature": "0.0", "response_format": "text"}, timeout=180)
             print(f"TRANSCRIBE {model}: {r.status_code} len={len(r.text)}", flush=True)
             if r.status_code == 200 and r.text.strip():
                 return r.text.strip()
@@ -215,7 +215,7 @@ def _transcribe_one(path):
 def _transcribe_long(clean_path):
     dur = _audio_duration(clean_path)
     print(f"TRANSCRIBE duration={dur}", flush=True)
-    if dur <= 0 or dur <= 180:
+    if dur <= 0 or dur <= 110:
         return _transcribe_one(clean_path)
     parts = []
     chunk = 90
@@ -225,8 +225,9 @@ def _transcribe_long(clean_path):
     while t < dur:
         idx += 1
         chunk_path = os.path.join(tmpdir, f"chunk{idx}.wav")
-        start = t
-        length = chunk
+        # 2 sec overlap helps not cut words at chunk borders
+        start = max(0, t - 2) if idx > 1 else t
+        length = chunk + (2 if idx > 1 else 0)
         r = subprocess.run(["ffmpeg", "-y", "-ss", str(start), "-t", str(length), "-i", clean_path, "-ar", "16000", "-ac", "1", chunk_path], capture_output=True, text=True, timeout=60)
         if r.returncode == 0 and os.path.exists(chunk_path):
             txt = _transcribe_one(chunk_path)
@@ -256,48 +257,6 @@ def _split_text_3(text):
     while len(parts) < 3: parts.append("")
     return parts[:3]
 
-
-SUMMARY_PROMPT = ("Haz un resumen fiel en el mismo idioma del texto. No traduzcas. "
- "5-7 vinetas cortas empezando con '- ', solo lo que dice el texto, sin inventar nombres, fechas ni cifras. "
- "Conserva nombres y cifras tal cual. Sin introducciones.")
-def extract_summary(text):
-    if not GROQ_KEY or not text.strip(): return ""
-    for model in (TASKS_MODEL_PRIMARY, TASKS_MODEL_FALLBACK):
-        try:
-            r = requests.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"}, json={"model": model, "temperature": 0.0, "max_tokens": 700, "messages": [{"role": "system", "content": SUMMARY_PROMPT}, {"role": "user", "content": text[:9000]}]}, timeout=40)
-            if r.status_code == 200:
-                out = (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
-                if out: return out
-        except Exception as e: print(f"summary error {model}: {e}", flush=True)
-    return ""
-# Hallucination filter only: Whisper invents these on silence/pauses
-_HALLUC = [
-    "Субтитры делал DimaTorzok", "Субтитры сделал DimaTorzok", "DimaTorzok",
-    "Субтитры делал", "Субтитры сделал", "Субтитры создавал",
-    "Существует множество таких компаний, которые могут помочь в развитии бизнеса",
-    "Существует множество компаний, которые могут помочь в развитии бизнеса",
-    "Спасибо за просмотр", "Спасибо за просмотр!", "Подписывайтесь на канал", "Ставьте лайки",
-    "Thank you for watching", "Thanks for watching", "Subtitles by", "Subtítulos por",
-    "Gracias por ver este video", "No olvides suscribirte",
-]
-def _strip_hallucinations(text):
-    out = text or ""
-    for ph in _HALLUC:
-        out = out.replace(ph, "")
-    out = "\n".join([ln.strip() for ln in out.splitlines() if ln.strip()])
-    return out.strip()
-def _dedupe_and_paragraphs(text):
-    sents = re.split(r"(?<=[.!?])\s+", text.strip())
-    out = []
-    for sent in sents:
-        sent = sent.strip()
-        if not sent: continue
-        if out and sent.lower().strip(" .") == out[-1].lower().strip(" ."):
-            continue
-        out.append(sent)
-    paras = [" ".join(out[i:i+4]) for i in range(0, len(out), 4)]
-    return "\n\n".join(paras)
-
 def process_audio_background(frm, audio_id, msg_id):
     # Runs in background thread. Webhook already returned OK.
     raw = clean = None
@@ -313,30 +272,18 @@ def process_audio_background(frm, audio_id, msg_id):
         text = _transcribe_long(clean_path)
         if not text:
             _bg_send(frm, "❌ No pude transcribir este audio. Vuelve a enviarlo, por favor."); return
-        text = _strip_hallucinations(text)
-        dur = _audio_duration(clean_path)
-        text = _dedupe_and_paragraphs(text)
         tasks = extract_tasks(text); datos = extract_datos(text)
         palabras = len(text.split()); ahorrado = max(1, round(palabras / 150))
         n, total_min = bump_counter(frm, tasks, ahorrado)
-        intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
-        if dur and dur <= 180:
-            msg = f"{intro}\n\n{text}"
-            if datos: msg += f"\n\n⚡ Datos clave:\n{datos}"
-            msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
-            msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
-            msg += f"\n\n📊 Esta es tu transcripción #{n}."
-            _bg_send(frm, msg[:3900])
-            return
-        summary = extract_summary(text)
         p1, p2, p3 = _split_text_3(text)
+        intro = "Uff, este audio era un rollo 😅 Te lo dejé clarito, mira:" if len(text) > 400 else "Listo, ya lo tienes 👇"
+        # Part 1 / 2 = pure transcription, Part 3 = end + summary/tasks/datos
         _bg_send(frm, f"{intro}\n\n(1/3)\n\n{p1}"[:3900])
         if p2:
             import time as _t; _t.sleep(1)
             _bg_send(frm, f"(2/3)\n\n{p2}"[:3900])
         import time as _t2; _t2.sleep(1)
         tail = f"(3/3)\n\n{p3}"
-        if summary: tail += f"\n\n📌 Resumen:\n{summary}"
         if datos: tail += f"\n\n⚡ Datos clave:\n{datos}"
         tail += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
         tail += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
