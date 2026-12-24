@@ -18,7 +18,7 @@ SUMUP_MERCHANT = os.environ.get("SUMUP_MERCHANT_CODE", "M196F01Y")
 SUMUP_AMOUNT = float(os.environ.get("SUMUP_AMOUNT", "4.99"))
 PAY_LINK = os.environ.get("PAY_LINK", "") or os.environ.get("SUMUP_PAYMENT_LINK", "") or "https://pay.sumup.com/p/s/XHKBFCSDLX"
 ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "")
-WHATSAPP_PRIVACY_URL = "https://www.whatsapp.com/legal/privacy-policy"
+WHATSAPP_PRIVACY_URL = "https://www.whatsapp.com/legal/privacy-policy?lang=es"
 CONSENT_TEXT = (
     "👋 ¡Hola! Soy VozPronta 10, un bot de transcripción.\n\n"
     " Funciono con la API oficial de WhatsApp (Meta) y convierto tus audios en texto en segundos.\n\n🔒 Tu privacidad está 100% protegida:\n• Solo actúo si me escribes: nunca te enviaré mensajes ni publicidad por mi cuenta.\n• Sin rastro: borro tu audio al instante tras transcribirlo.\n• Cero datos sensibles: jamás te pediré contraseñas ni datos bancarios.\n(Guardo solo tu contador de uso. Escribe BORRAR en cualquier momento para eliminar tus datos).\n\n🎙 ¡Pruébalo ahora! Reenvíame cualquier nota de voz y mira cómo funciona (tienes 7 días gratis)."
