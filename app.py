@@ -120,7 +120,7 @@ def check_limit(user):
     c.close()
     if is_paid(user): return (True, 0, 0)
     if days_passed < 7: return (True, trial_left, daily_count)
-    if daily_count >= 5: return (False, 0, daily_count)
+    if daily_count >= 1: return (False, 0, daily_count)
     return (True, 0, daily_count)
 TASKS_MODEL_PRIMARY = "openai/gpt-oss-120b"
 TASKS_MODEL_FALLBACK = "openai/gpt-oss-20b"
@@ -441,7 +441,7 @@ def webhook():
             allowed, trial_left, daily_n = check_limit(frm)
             if not allowed:
                 if is_paid(frm): pass
-                else: send(f"Has usado tus 5 transcripciones gratuitas de hoy.\n\nTu semana gratuita ya termino.\n\nPara seguir sin limites:\n\n1 mes - {SUMUP_AMOUNT:.2f} EUR"); send_paywall(frm, "es"); return "OK", 200
+                else: send(f"Has usado tu transcripción gratuitas de hoy.\n\nTu semana gratuita ya termino.\n\nPara seguir sin limites:\n\n1 mes - {SUMUP_AMOUNT:.2f} EUR"); send_paywall(frm, "es"); return "OK", 200
             # ONLY CHANGED PART: start background, return OK immediately - no download/transcribe here
             send_typing_fast(m.get('id'))
             aid = m['audio']['id']
