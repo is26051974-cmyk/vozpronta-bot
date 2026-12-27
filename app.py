@@ -401,7 +401,7 @@ def webhook():
                 send("✅ Recibido. Te envío la factura a tu email en breve.")
                 return "OK", 200
             if up == "PAGAR":
-                if is_paid(frm): send("✅ Tu suscripcion ya esta activa.\n\nEnvia un audio y te lo transcribo sin limites."); return "OK", 200
+                if is_paid(frm): send("✅ Tu suscripcion ya esta activa.\n\nEnvia un audio y te lo transcribo sin limites. \n\n🧾 Necesitas factura? Escribe FACTURA"); return "OK", 200
                 tx_id = check_sumup_payment(frm)
                 if tx_id:
                     c = db(); c.execute("INSERT OR IGNORE INTO paid_tx (tx_id, phone, paid_at) VALUES (?, ?, ?)", (tx_id, frm, datetime.datetime.now(datetime.timezone.utc).isoformat())); c.commit(); c.close(); activate_paid(frm, days=30); send("✅ Pago recibido! Tu suscripcion esta activada por 30 dias.\n\nEnvia un audio y te lo transcribo sin limites.")
