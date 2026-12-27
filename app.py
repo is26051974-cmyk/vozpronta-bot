@@ -397,7 +397,7 @@ def webhook():
                 return "OK", 200
             if up.startswith("FACTURA:") or up.startswith("FACTURA "):
                 if ADMIN_PHONE:
-                    _bg_send(ADMIN_PHONE, f"🧾 Solicitud de factura\nDe: {frm}\n\n{txt}")
+                    _bg_send(ADMIN_PHONE, f"🧾 Solicitud de factura\n📅 {datetime.datetime.now(__import__('zoneinfo').ZoneInfo('Europe/Madrid')).strftime('%d/%m/%Y %H:%M')}\nDe: {frm}\n\n{txt}")
                 send("✅ Recibido. Te envío la factura a tu email en breve.")
                 return "OK", 200
             if up == "PAGAR":
