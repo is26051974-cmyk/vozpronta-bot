@@ -392,14 +392,6 @@ def webhook():
         if typ == "text":
             txt = m['text']['body'].strip(); print(f"TEXT from {frm}: {txt}", flush=True); up = txt.upper(); PENDING = globals().setdefault("PENDING_BORRAR", {})
             if up == "TEST_PAYWALL" and ADMIN_PHONE and frm == ADMIN_PHONE: send_paywall(frm, "ru"); return "OK", 200
-                        if up == "FACTURA":
-                send("🧾 Claro. Envíame en un solo mensaje, empezando por FACTURA:\n\nFACTURA:\nNombre:\nNIF:\nDirección:\nEmail:\n\nTe envío la factura a ese email.")
-                return "OK", 200
-            if up.startswith("FACTURA:") or up.startswith("FACTURA "):
-                if ADMIN_PHONE:
-                    _bg_send(ADMIN_PHONE, f"🧾 Solicitud de factura\nDe: {frm}\n\n{txt}")
-                send("✅ Recibido. Te envío la factura a tu email en breve.")
-                return "OK", 200
             if up == "PAGAR":
                 if is_paid(frm): send("✅ Tu suscripcion ya esta activa.\n\nEnvia un audio y te lo transcribo sin limites."); return "OK", 200
                 tx_id = check_sumup_payment(frm)
