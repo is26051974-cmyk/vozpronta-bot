@@ -422,7 +422,7 @@ def webhook():
                     elif not first_seen:
                         _c = db()
                         if already_used_trial(_c, frm):
-                            trial_line = "💳 Prueba terminada. Hoy: 0 / 5 gratuitas"
+                            trial_line = "💳 Prueba terminada. Hoy: 0 / 1 gratuitas"
                         else:
                             mark_trial_used(_c, frm, today_mad); _c.commit(); trial_line = "🎁 Prueba gratuita: 7 días"
                         _c.close()
@@ -431,7 +431,7 @@ def webhook():
                         if fs.tzinfo is None:
                             fs = fs.replace(tzinfo=ZoneInfo("Europe/Madrid"))
                         days_passed = (now_mad - fs).days
-                        trial_line = f"🎁 Prueba gratuita: quedan {7 - days_passed} días" if days_passed < 7 else f"📅 Prueba terminada. Hoy: {daily_count} / 5 gratuitas"
+                        trial_line = f"🎁 Prueba gratuita: quedan {7 - days_passed} días" if days_passed < 7 else f"📅 Prueba terminada. Hoy: {daily_count} / 1 gratuitas"
                     send(f"📊 Tus estadísticas:\n• Transcripciones: {row[0]}\n• Última: {row[1][:16] if row[1] else '-'}\n• {trial_line}\n• ⏱ En total te ahorré ~{row[6]} min de escucha.\n\n📋 Últimas tareas:\n{row[2] or '• Sin tareas concretas.'}")
                 return "OK", 200
             if not has_consent(frm): send_consent(); return "OK", 200
@@ -441,7 +441,7 @@ def webhook():
             allowed, trial_left, daily_n = check_limit(frm)
             if not allowed:
                 if is_paid(frm): pass
-                else: send(f"Has usado tu transcripción gratuitas de hoy.\n\nTu semana gratuita ya termino.\n\nPara seguir sin limites:\n\n1 mes - {SUMUP_AMOUNT:.2f} EUR"); send_paywall(frm, "es"); return "OK", 200
+                else: send(f"Has usado tu transcripción gratuita de hoy.\n\nTu semana gratuita ya terminó.\n\nMañana tienes otra gratis, o sigue ahora sin límites:\n\n1 mes - {SUMUP_AMOUNT:.2f} EUR"); send_paywall(frm, "es"); return "OK", 200
             # ONLY CHANGED PART: start background, return OK immediately - no download/transcribe here
             send_typing_fast(m.get('id'))
             aid = m['audio']['id']
