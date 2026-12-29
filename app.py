@@ -282,6 +282,9 @@ def process_audio_background(frm, audio_id, msg_id):
         aud = requests.get(info["url"], headers={"Authorization": f"Bearer {TOKEN}"}, timeout=60).content
         with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tf:
             tf.write(aud); raw = tf.name
+        dur_raw = _audio_duration(raw)
+        if dur_raw > 630:
+            _bg_send(frm, f"🎙️ Este audio dura ~{round(dur_raw/60)} min y el máximo es 10 min. Envíalo en partes, por favor 🙏"); return    
         clean = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
         clean_path = _clean_audio(raw, clean)
         text = _transcribe_long(clean_path)
