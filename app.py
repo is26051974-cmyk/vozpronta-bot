@@ -298,6 +298,7 @@ def process_audio_background(frm, audio_id, msg_id):
             msg += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
             msg += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
             msg += f"\n\n📊 Esta es tu transcripción #{n}."
+            msg += "\n\n⚡ Transcrito y resumido por Vozpronta 👉 wa.me/34643048759"
             _bg_send(frm, msg[:3900])
             return
         summary = extract_summary(text)
@@ -311,8 +312,9 @@ def process_audio_background(frm, audio_id, msg_id):
         if summary: tail += f"\n\n📌 Resumen:\n{summary}"
         if datos: tail += f"\n\n⚡ Datos clave:\n{datos}"
         tail += f"\n\n📋 Tareas:\n{tasks or '- Sin tareas concretas.'}"
-        tail += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."
+        tail += f"\n\n⏱ Te ahorré ~{ahorrado} min de escucha."       
         tail += f"\n\n📊 Esta es tu transcripción #{n}."
+        tail += "\n\n⚡ Transcrito y resumido por Vozpronta 👉 wa.me/34643048759"
         _bg_send(frm, tail[:3900])
     except Exception as e:
         print(f"BG AUDIO ERROR: {e}", flush=True)
